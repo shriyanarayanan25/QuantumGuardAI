@@ -34,15 +34,51 @@ async def intercept_prompt(request: Request):
     # Step 3: Run NLP inspection
     blocked, analysis = should_block(user_prompt)
 
-    # Step 4: Block if risky
-    if blocked:
-        print(f"  ⛔ BLOCKED — Score: {analysis['score']}/100")
+    # Step 4: Block, warn or allow based on score
+    score = analysis["score"]
+
+    if score >= 70:
+        print(f"  ⛔ BLOCKED — Score: {score}/100")
         return JSONResponse(
             status_code=403,
             content={
-                "error":   "Blocked by Quantum Guard AI",
-                "score":   analysis["score"],
+                "status":  "blocked",
+                "score":   f"{score}/100",
                 "reasons": analysis["reasons"],
+                "message": "This prompt was blocked by Quantum Guard AI for containing sensitive information."
+            }
+        )
+
+    elif score >= 31:
+        print(f"  ⚠️ WARNING — Score: {score}/100 — Forwarding with flag...")
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                GROQ_URL,
+                json={
+                    "model":    "llama-3.3-70b-versatile",
+                    "messages": messages
+                },
+                headers={
+                    "Authorization": f"Bearer {GROQ_API_KEY}",
+                    "Content-Type":  "application/json"
+                },
+                timeout=30
+            )
+        groq_data  = response.json()
+        reply_text = (
+            groq_data
+            .get("choices", [{}])[0]
+            .get("message", {})
+            .get("content", "No response from Groq")
+        )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "status":   "warning",
+                "score":    f"{score}/100",
+                "reasons":  analysis["reasons"],
+                "message":  "This prompt was flagged as mildly sensitive and has been logged for review.",
+                "response": reply_text
             }
         )
 
